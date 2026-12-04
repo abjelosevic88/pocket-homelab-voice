@@ -36,6 +36,22 @@ const (
 	sampleMaxMS  = 8000 // the stretch to listen to
 )
 
+// selfWords are names that mean the person themselves. Their own voice is
+// the microphone side ("You"); a voice on the call is always someone else, so
+// naming one "Me" would teach a colleague's voice under that name and show
+// them as the person in every meeting after.
+var selfWords = map[string]bool{
+	"you": true, "me": true, "myself": true, "i": true, "mine": true, "self": true,
+	"ja": true, "mene": true, "meni": true, "sam": true, "ich": true, "moi": true, "yo": true,
+}
+
+// selfName reports whether a name given to a voice means the person themselves.
+func selfName(name string) bool {
+	return selfWords[normText(name)]
+}
+
+const selfNameErr = "that is you, and you are always the microphone side (You): a voice on the call is someone else. Play it and give their name"
+
 // speakerNum is the number in a key: "S3" → 3.
 func speakerNum(key string) int {
 	n, _ := strconv.Atoi(strings.TrimPrefix(key, "S"))
@@ -706,8 +722,12 @@ func (s *Server) handleNameSpeaker(w http.ResponseWriter, r *http.Request) {
 			s.saveNamed(ctx, w, m, key, oldLabel)
 			return
 		}
-		if len([]rune(name)) > 60 || strings.EqualFold(name, speakerYou) {
-			writeErr(w, http.StatusBadRequest, "a name is 1 to 60 characters, and not \"You\"")
+		if len([]rune(name)) > 60 {
+			writeErr(w, http.StatusBadRequest, "a name is 1 to 60 characters")
+			return
+		}
+		if selfName(name) {
+			writeErr(w, http.StatusBadRequest, selfNameErr)
 			return
 		}
 		p, err := s.store.PersonByName(ctx, uid, name)
@@ -968,8 +988,12 @@ func (s *Server) handleUpdatePerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.Join(strings.Fields(in.Name), " ")
-	if name == "" || len([]rune(name)) > 60 || strings.EqualFold(name, speakerYou) {
-		writeErr(w, http.StatusBadRequest, "a name is 1 to 60 characters, and not \"You\"")
+	if name == "" || len([]rune(name)) > 60 {
+		writeErr(w, http.StatusBadRequest, "a name is 1 to 60 characters")
+		return
+	}
+	if selfName(name) {
+		writeErr(w, http.StatusBadRequest, selfNameErr)
 		return
 	}
 	old := p.Name

@@ -169,6 +169,16 @@ func TestNamingVoices(t *testing.T) {
 		t.Fatalf("another person's memo: %v", m2)
 	}
 
+	// the person is the microphone side: a call voice is never "Me"
+	for _, n := range []string{"Me", " you ", "Myself", "ja"} {
+		if code, body, _ := a.call(a.alice, "PUT", base+"/speakers/S2", map[string]any{"name": n}); code != 400 || !strings.Contains(body["error"].(string), "microphone side") {
+			t.Fatalf("named %q: %d %v", n, code, body)
+		}
+	}
+	if code, _, _ := a.call(a.alice, "PUT", "/api/v1/people/"+id(people[0].(map[string]any)), map[string]any{"name": "me"}); code != 400 {
+		t.Fatalf("person renamed me: %d", code)
+	}
+
 	// the next meeting: Alex's voice is recognised, Heidi's is not known yet
 	m2 := meeting(t, a, voice(2, 5, 0.2), voice(1, 6, 0.25))
 	c := context.Background()

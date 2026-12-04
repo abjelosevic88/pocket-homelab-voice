@@ -101,7 +101,7 @@ func (s *Server) hints(ctx context.Context, uid, id int64) error {
 	n := 0
 	for _, h := range out.Speakers {
 		name := cleanLine(h.Name, 60)
-		if name == "" || used[strings.ToLower(name)] || strings.EqualFold(name, speakerYou) {
+		if name == "" || used[strings.ToLower(name)] || selfName(name) {
 			continue
 		}
 		for i := range cur.Speakers {
