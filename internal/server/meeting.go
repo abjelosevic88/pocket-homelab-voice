@@ -78,6 +78,8 @@ func (s *Server) writeOutMeeting(ctx context.Context, m *store.Memo, path, mono 
 		segs := speech.DropLoops(res.Segments)
 		if sound, err := speech.Sounding(p.file); err == nil {
 			segs = speech.DropSilent(segs, sound)
+			// each line where its channel sounds, not over the silence after it
+			segs = speech.FitToSound(segs, sound)
 		}
 		if n := len(res.Segments) - len(segs); n > 0 {
 			s.log.Info("meeting: made-up lines dropped", "memo", m.ID, "speaker", p.speaker, "lines", n)
@@ -270,3 +272,127 @@ This memo is a recorded meeting or call. Its lines start with who spoke: "You:" 
 - "decisions": what was decided, one short line each (empty when nothing was).
 - "actions": the action items: tasks for the person (things they said they would do or were asked to do), with the day when one was said; appointments that were agreed.
 Answer with JSON only: {"title":"","summary":"","decisions":[],"text":"","kind":"meeting","tags":[],"actions":[]}`
+
+// fitJob is the once-only job that fits old meetings' lines to their sound.
+const fitJob = "fit-meeting-lines"
+
+// fitOldMeetings fits the lines of meetings written out before lines were
+// fitted to their sound (FitToSound), once, one meeting at a time, gently;
+// meetings whose words the person corrected are left alone.
+func (s *Server) fitOldMeetings(ctx context.Context) {
+	if s.cfg.DemoData || s.store.JobDone(ctx, fitJob) {
+		return
+	}
+	list, err := s.store.MeetingMemos(ctx)
+	if err != nil {
+		s.log.Warn("fit: list meetings", "err", err)
+		return
+	}
+	fitted := 0
+	for _, x := range list {
+		select {
+		case s.spkSem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		changed, err := s.fitMeeting(ctx, x.UserID, x.ID)
+		<-s.spkSem
+		if err != nil {
+			s.log.Info("fit: meeting left as it was", "memo", x.ID, "err", err)
+			continue
+		}
+		if changed {
+			fitted++
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	s.log.Info("meetings' lines fitted to their sound", "meetings", fitted, "of", len(list))
+	_ = s.store.MarkJobDone(ctx, fitJob)
+}
+
+// fitMeeting fits one meeting's lines to the sound of their channels.
+func (s *Server) fitMeeting(ctx context.Context, uid, id int64) (bool, error) {
+	m, err := s.store.GetMemo(ctx, uid, id)
+	if err != nil || m.Edited || !m.HasAudio || len(m.Segments) == 0 {
+		return false, err
+	}
+	path, fetched, err := s.localAudio(ctx, m)
+	if err != nil {
+		return false, err
+	}
+	defer fetched()
+	base := filepath.Join(s.tmpDir(), fmt.Sprintf("fit-%d-%d", m.ID, time.Now().UnixNano()))
+	stereo, left, right := base+"-stereo.wav", base+"-you.wav", base+"-others.wav"
+	defer os.Remove(stereo)
+	defer os.Remove(left)
+	defer os.Remove(right)
+	if err := s.speech.ToWAVChannels(speech.Background(ctx), path, stereo); err != nil {
+		return false, err
+	}
+	channels, _, _, err := speech.SplitStereo(stereo, left, right)
+	if err != nil || channels != 2 {
+		return false, err
+	}
+	you, err := speech.Sounding(left)
+	if err != nil {
+		return false, err
+	}
+	call, err := speech.Sounding(right)
+	if err != nil {
+		return false, err
+	}
+	// read it again: the person may have changed it meanwhile
+	cur, err := s.store.GetMemo(ctx, uid, id)
+	if err != nil || cur.Edited {
+		return false, err
+	}
+	segs := make([]speech.Segment, 0, len(cur.Segments))
+	for _, sg := range cur.Segments {
+		x := speech.Segment{Start: sg.Start, End: sg.End, Text: sg.Text, Speaker: sg.Speaker}
+		if sg.Speaker == speakerYou {
+			segs = append(segs, speech.FitToSound([]speech.Segment{x}, you)...)
+		} else {
+			segs = append(segs, speech.FitToSound([]speech.Segment{x}, call)...)
+		}
+	}
+	segs, _ = mergeSpeakers(segs)
+	same := len(segs) == len(cur.Segments)
+	for i := 0; same && i < len(segs); i++ {
+		o := cur.Segments[i]
+		same = segs[i].Start == o.Start && segs[i].End == o.End && segs[i].Text == o.Text && segs[i].Speaker == o.Speaker
+	}
+	if same {
+		return false, nil
+	}
+	cur.Segments = make([]store.Segment, len(segs))
+	said := map[string]int64{}
+	for i, sg := range segs {
+		cur.Segments[i] = store.Segment{Start: sg.Start, End: sg.End, Text: sg.Text, Speaker: sg.Speaker}
+		said[sg.Speaker] += sg.End - sg.Start
+	}
+	for i := range cur.Speakers {
+		if cur.Speakers[i].Key == speakerYou {
+			cur.Speakers[i].MS = said[speakerYou]
+		}
+	}
+	if hasSpeakerKeys(cur.Segments) {
+		cur.Transcript = conversation(cur.Segments, func(k string) string { return speakerLabel(cur, k) })
+	}
+	if err := s.store.SaveMemo(ctx, uid, cur); err != nil {
+		return false, err
+	}
+	s.log.Info("meeting lines fitted to their sound", "memo", id, "you_s_before", youMS(m.Segments)/1000, "you_s", said[speakerYou]/1000)
+	return true, nil
+}
+
+func youMS(segs []store.Segment) int64 {
+	var n int64
+	for _, sg := range segs {
+		if sg.Speaker == speakerYou {
+			n += sg.End - sg.Start
+		}
+	}
+	return n
+}

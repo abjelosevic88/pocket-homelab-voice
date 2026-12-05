@@ -599,3 +599,16 @@ func (s *Store) UsersWithAudio(ctx context.Context) ([]int64, error) {
 	}
 	return out, rows.Err()
 }
+
+// JobDone reports whether the once-only job name has run.
+func (s *Store) JobDone(ctx context.Context, name string) bool {
+	var n int
+	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs_done WHERE name = ?`, name).Scan(&n)
+	return n > 0
+}
+
+// MarkJobDone records that the once-only job name has run.
+func (s *Store) MarkJobDone(ctx context.Context, name string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO jobs_done (name) VALUES (?)`, name)
+	return err
+}
