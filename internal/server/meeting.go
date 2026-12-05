@@ -274,7 +274,7 @@ This memo is a recorded meeting or call. Its lines start with who spoke: "You:" 
 Answer with JSON only: {"title":"","summary":"","decisions":[],"text":"","kind":"meeting","tags":[],"actions":[]}`
 
 // fitJob is the once-only job that fits old meetings' lines to their sound.
-const fitJob = "fit-meeting-lines"
+const fitJob = "fit-meeting-lines-2" // -2: lines only shrink (the first pass let short lines grow)
 
 // fitOldMeetings fits the lines of meetings written out before lines were
 // fitted to their sound (FitToSound), once, one meeting at a time, gently;

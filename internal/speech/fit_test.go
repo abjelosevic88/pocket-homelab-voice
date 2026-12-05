@@ -20,7 +20,7 @@ func TestFitToSound(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("split: %+v", got)
 	}
-	if got[0].Start != 27500 || got[0].End != 70000 || got[1].Start != 630000 || got[1].End != 649000 {
+	if got[0].Start != 27520 || got[0].End != 70000 || got[1].Start != 630000 || got[1].End != 649000 {
 		t.Fatalf("timings: %+v", got)
 	}
 	if got[0].Text+" "+got[1].Text != text || got[0].Text != "one two three four five six seven eight nine" || got[1].Speaker != "You" {
@@ -32,6 +32,12 @@ func TestFitToSound(t *testing.T) {
 	got = FitToSound([]Segment{{Start: 0, End: 25000, Text: "a b c"}}, sound)
 	if len(got) != 1 || got[0].Start != 2000 || got[0].End != 9000 {
 		t.Fatalf("trimmed: %+v", got)
+	}
+
+	// never longer than whisper said: sound just outside is the drift
+	got = FitToSound([]Segment{{Start: 3000, End: 5000, Text: "a b"}}, soundAt(100, [2]int{25, 55}))
+	if len(got) != 1 || got[0].Start != 3000 || got[0].End != 5000 {
+		t.Fatalf("not longer: %+v", got)
 	}
 
 	// no sound near it, or no map: as it was

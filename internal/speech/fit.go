@@ -17,7 +17,7 @@ const (
 	fitGapMS = 3000 // a silence this long inside a line splits it
 )
 
-// FitToSound fits each segment's timings to the sound in its channel (sound
+// FitToSound shrinks each segment's timings to the sound in its channel (sound
 // from Sounding, one entry per 100 ms). Without a sound map, or for a segment
 // with no sound near it, the segment is kept as it is.
 func FitToSound(segs []Segment, sound []bool) []Segment {
@@ -53,8 +53,19 @@ func fitOne(sg Segment, sound []bool) []Segment {
 	if len(runs) == 0 {
 		return []Segment{sg}
 	}
+	// a line only shrinks to its sound: sound in the pad is the drift, not more words
 	span := func(r run) (int64, int64) {
-		return max(int64(r.from)*100, sg.Start-fitPadMS), min(int64(r.to+1)*100, sg.End+fitPadMS)
+		return max(int64(r.from)*100, sg.Start), min(int64(r.to+1)*100, sg.End)
+	}
+	kept := runs[:0]
+	for _, r := range runs {
+		if s, e := span(r); e > s {
+			kept = append(kept, r)
+		}
+	}
+	runs = kept
+	if len(runs) == 0 {
+		return []Segment{sg}
 	}
 	words := strings.Fields(sg.Text)
 	if len(runs) == 1 || len(words) < 2 {
