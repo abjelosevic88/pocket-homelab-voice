@@ -113,7 +113,7 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 	s.cleanEcho(ctx)
 	go s.findMissingVoices(ctx)
 	go s.retidyOld(ctx)
-	go s.fitOldMeetings(ctx)
+	go func() { s.fitOldMeetings(ctx); s.foldOldSelf(ctx) }()
 	s.bg = ctx
 	go s.janitor(ctx)
 	go s.worker(ctx)

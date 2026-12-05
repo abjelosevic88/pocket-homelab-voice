@@ -52,7 +52,8 @@ export default function People() {
           : <div className="list-row person-row">
             <span className="person-ava" aria-hidden="true">{p.name.slice(0, 1).toUpperCase()}</span>
             <span className="grow row-main">
-              <span className="row-title">{p.name}</span>
+              <span className="row-title">{p.self ? 'You, heard on the call' : p.name}</span>
+              {p.self && <span className="muted small">Your voice coming back through someone else's microphone. Its lines join yours, without the ones your microphone has too.</span>}
               <span className="muted small">{plural(p.meetings, 'meeting')} · heard {clock(p.heard_ms)}{p.last_at && ` · last ${fmtDateTime(p.last_at)}`}</span>
             </span>
             <span className="person-learned" title={`How well Voice knows this voice: ${plural(p.voices, 'voice print')}`}>
@@ -60,13 +61,13 @@ export default function People() {
               <span className="muted small">{p.learned >= 0.99 ? 'known well' : p.learned >= 0.5 ? 'getting known' : 'just met'}</span>
             </span>
             <span className="word-actions">
-              <button type="button" className="btn ghost icon-only sm" onClick={() => setEditing(p.id)} aria-label="Rename" title="Rename"><Icon name="edit" size={15} /></button>
+              {!p.self && <button type="button" className="btn ghost icon-only sm" onClick={() => setEditing(p.id)} aria-label="Rename" title="Rename"><Icon name="edit" size={15} /></button>}
               <button type="button" className="btn ghost icon-only sm dict-del" onClick={() => setForget(p)} aria-label="Forget" title="Forget them and their voice"><Icon name="trash" size={15} /></button>
             </span>
           </div>}</li>)}</ul>
       </section>}
-      {forget && <Confirm title={`Forget ${forget.name}?`} confirmLabel="Forget" onCancel={() => setForget(null)}
-        message={`Their voice prints are deleted, and the meetings that named them call that voice “Speaker n” again. Nothing else changes.`}
+      {forget && <Confirm title={forget.self ? 'Forget your voice on the call?' : `Forget ${forget.name}?`} confirmLabel="Forget" onCancel={() => setForget(null)}
+        message={forget.self ? `Your call voice prints are deleted; lines already folded into yours stay. Name a voice “Me” in a meeting to teach it again.` : `Their voice prints are deleted, and the meetings that named them call that voice “Speaker n” again. Nothing else changes.`}
         onConfirm={async () => { const p = forget; setForget(null); try { await api.del(`${V1}/people/${p.id}`); toast(`${p.name} forgotten`); load() } catch (e) { toast(errMsg(e), 'err') } }} />}
     </div>
   )

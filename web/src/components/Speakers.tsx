@@ -87,12 +87,15 @@ export function WhoCard({ memo: m, onChange, onPlay }: { memo: Memo; onChange: (
   )
 }
 
+// names that mean the person (the server's selfWords): the voice is theirs, heard on the call
+const SELF = /^(you|me|myself|i|mine|self|ja|mene|meni|sam|ich|moi|yo)$/i
+
 function WhoRow({ v, sp, ms, share, people, busy, onPlay, onName }: {
   v: Voice; sp: Speaker; ms: number; share: number; people: Person[]; busy: boolean
   onPlay: () => void; onName: (body: Record<string, unknown>, done?: string) => void
 }) {
   const [editing, setEditing] = useState(false)
-  const typed = (n: string) => { setEditing(false); onName({ name: n }, n ? `${n}: learning their voice` : undefined) }
+  const typed = (n: string) => { setEditing(false); onName({ name: n }, !n ? undefined : SELF.test(n.trim()) ? `That's you: its lines are yours now` : `${n}: learning their voice`) }
   const ask = sp.state === 'unknown' || editing
   return (
     <li className={`who-row s-${sp.state}`} style={{ '--c': v.color } as React.CSSProperties}>
@@ -133,7 +136,7 @@ function NameField({ people, hint, initial, onSave, onCancel }: { people: Person
       {hint && !v && <button type="button" className="btn sm who-hint-btn" onClick={() => onSave(hint)} title={`Name them ${hint}`}><Icon name="sparkles" size={13} />{hint}?</button>}
       <input value={v} onChange={e => setV(e.target.value)} placeholder="Who is this?" list={listId} maxLength={60} autoFocus={!!onCancel} aria-label="Name"
         onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); go() } if (e.key === 'Escape' && onCancel) { e.preventDefault(); e.stopPropagation(); onCancel() } }} />
-      <datalist id={listId}>{people.map(p => <option key={p.id} value={p.name} />)}</datalist>
+      <datalist id={listId}><option value="Me">your own voice, heard on the call</option>{people.filter(p => !p.self).map(p => <option key={p.id} value={p.name} />)}</datalist>
       <button type="button" className="btn primary sm" onClick={go} disabled={!v.trim() && !initial}>Save</button>
       {onCancel && <button type="button" className="btn ghost sm" onClick={onCancel}>Cancel</button>}
     </span>

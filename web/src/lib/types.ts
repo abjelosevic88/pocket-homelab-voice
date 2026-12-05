@@ -33,7 +33,7 @@ export interface Speaker {
   score?: number; suggest?: string; suggest_id?: number; hint?: string; hint_why?: string; rejected?: number[]
   ms: number; sample: [number, number]
 }
-export interface Person { id: number; name: string; voices: number; meetings: number; heard_ms: number; last_at: string; learned: number }
+export interface Person { id: number; name: string; voices: number; meetings: number; heard_ms: number; last_at: string; learned: number; self?: boolean }
 
 export interface Action {
   type: 'task' | 'event' | 'journal' | 'expense'

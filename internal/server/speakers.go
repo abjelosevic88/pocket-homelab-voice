@@ -36,10 +36,13 @@ const (
 	sampleMaxMS  = 8000 // the stretch to listen to
 )
 
-// selfWords are names that mean the person themselves. Their own voice is
-// the microphone side ("You"); a voice on the call is always someone else, so
-// naming one "Me" would teach a colleague's voice under that name and show
-// them as the person in every meeting after.
+// selfWords are names that mean the person themselves. Their voice is the
+// microphone side ("You"), but it can reach the call side too: a colleague's
+// microphone in the same room sends it back a moment later, and when the
+// person's own microphone was silent that copy is the only one. Naming a call
+// voice "Me" says so: its lines join You (those the microphone has too go),
+// and the voice is kept as the person's own (a person named "You"), so the
+// next meetings fold it in by themselves.
 var selfWords = map[string]bool{
 	"you": true, "me": true, "myself": true, "i": true, "mine": true, "self": true,
 	"ja": true, "mene": true, "meni": true, "sam": true, "ich": true, "moi": true, "yo": true,
@@ -50,7 +53,77 @@ func selfName(name string) bool {
 	return selfWords[normText(name)]
 }
 
-const selfNameErr = "that is you, and you are always the microphone side (You): a voice on the call is someone else. Play it and give their name"
+// isSelf reports whether a person is the person's own voice heard on the call.
+func isSelf(p *store.Person) bool { return store.PersonKey(p.Name) == "you" }
+
+const selfNameErr = "that is you: name the voice in the meeting \"Me\" and its lines join yours"
+
+// selfPerson is the person's own call voice, made when asked for.
+func (s *Server) selfPerson(ctx context.Context, uid int64, create bool) (*store.Person, error) {
+	p, err := s.store.PersonByName(ctx, uid, speakerYou)
+	if errors.Is(err, store.ErrNotFound) && create {
+		p = &store.Person{Name: speakerYou}
+		err = s.store.CreatePerson(ctx, uid, p)
+	}
+	return p, err
+}
+
+// foldSelf puts the call voices that are the person (named so, or surely
+// recognised as their call voice) under You: a line the microphone also has
+// (most of its words said by You close by) goes, the rest become the
+// person's. It reports whether anything changed.
+func foldSelf(m *store.Memo, selfID int64) bool {
+	if selfID == 0 {
+		return false
+	}
+	fold := map[string]bool{}
+	for _, sp := range m.Speakers {
+		if sp.PersonID == selfID && (sp.State == store.SpeakerConfirmed || (sp.State == store.SpeakerAuto && sp.Score >= learnAuto)) {
+			fold[sp.Key] = true
+		}
+	}
+	if len(fold) == 0 {
+		return false
+	}
+	var mine []speech.Segment
+	for _, sg := range m.Segments {
+		if sg.Speaker == speakerYou {
+			mine = append(mine, speech.Segment{Start: sg.Start, End: sg.End, Text: sg.Text})
+		}
+	}
+	segs := m.Segments[:0:0]
+	var said int64
+	for _, sg := range m.Segments {
+		if fold[sg.Speaker] {
+			if isEcho(speech.Segment{Start: sg.Start, End: sg.End, Text: sg.Text}, mine) {
+				continue // the microphone has it
+			}
+			sg.Speaker = speakerYou
+		}
+		if sg.Speaker == speakerYou {
+			said += sg.End - sg.Start
+		}
+		segs = append(segs, sg)
+	}
+	m.Segments = segs
+	list := make([]store.Speaker, 0, len(m.Speakers))
+	hasYou := false
+	for _, sp := range m.Speakers {
+		if fold[sp.Key] {
+			delete(m.SpeakerVoices, sp.Key)
+			continue
+		}
+		if sp.State == store.SpeakerYou {
+			sp.MS, hasYou = said, true
+		}
+		list = append(list, sp)
+	}
+	if !hasYou && said > 0 {
+		list = append([]store.Speaker{{Key: speakerYou, Name: speakerYou, State: store.SpeakerYou, MS: said}}, list...)
+	}
+	m.Speakers = list
+	return true
+}
 
 // speakerNum is the number in a key: "S3" → 3.
 func speakerNum(key string) int {
@@ -404,11 +477,12 @@ func (s *Server) unlearnVoice(ctx context.Context, uid int64, memoID, pid int64)
 }
 
 // nameVoices matches a meeting's voices with the person's people and learns
-// from the sure ones.
-func (s *Server) nameVoices(ctx context.Context, uid int64, m *store.Memo) {
+// from the sure ones; the person's own call voice joins You. It reports
+// whether a voice joined You.
+func (s *Server) nameVoices(ctx context.Context, uid int64, m *store.Memo) bool {
 	people, err := s.store.ListPeople(ctx, uid)
 	if err != nil {
-		return
+		return false
 	}
 	for _, pid := range matchPeople(m, people) {
 		for _, sp := range m.Speakers {
@@ -416,6 +490,58 @@ func (s *Server) nameVoices(ctx context.Context, uid int64, m *store.Memo) {
 				s.learnVoice(ctx, uid, m, sp.Key, pid, true)
 			}
 		}
+	}
+	for i := range people {
+		if isSelf(&people[i]) {
+			return foldSelf(m, people[i].ID)
+		}
+	}
+	return false
+}
+
+// foldSelfJob is the once-only job that folds the person's call voice into
+// You in meetings found before that was done.
+const foldSelfJob = "fold-self-voices"
+
+func (s *Server) foldOldSelf(ctx context.Context) {
+	if s.cfg.DemoData || s.store.JobDone(ctx, foldSelfJob) {
+		return
+	}
+	list, err := s.store.MeetingMemos(ctx)
+	if err != nil {
+		return
+	}
+	n := 0
+	for _, x := range list {
+		select {
+		case s.spkSem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		m, err := s.store.GetMemo(ctx, x.UserID, x.ID)
+		if err == nil && len(m.Speakers) > 0 {
+			labels := map[string]string{}
+			for _, sp := range m.Speakers {
+				labels[sp.Key] = speakerLabel(m, sp.Key)
+			}
+			if s.nameVoices(ctx, x.UserID, m) {
+				for key, l := range labels {
+					if key != speakerYou && speakerOf(m, key) == nil {
+						m.Tidy, m.Summary = relabel(m.Tidy, l, speakerYou), relabel(m.Summary, l, speakerYou)
+					}
+				}
+				rebuildTranscript(m)
+				if err := s.store.SaveMemo(ctx, x.UserID, m); err == nil {
+					s.log.Info("your call voice joined your lines", "memo", m.ID, "you_s", youMS(m.Segments)/1000)
+					n++
+				}
+			}
+		}
+		<-s.spkSem
+	}
+	if ctx.Err() == nil {
+		s.log.Info("your call voice folded in", "meetings", n)
+		_ = s.store.MarkJobDone(ctx, foldSelfJob)
 	}
 }
 
@@ -726,14 +852,16 @@ func (s *Server) handleNameSpeaker(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "a name is 1 to 60 characters")
 			return
 		}
+		var p *store.Person
+		var err error
 		if selfName(name) {
-			writeErr(w, http.StatusBadRequest, selfNameErr)
-			return
-		}
-		p, err := s.store.PersonByName(ctx, uid, name)
-		if errors.Is(err, store.ErrNotFound) {
-			p = &store.Person{Name: name}
-			err = s.store.CreatePerson(ctx, uid, p)
+			p, err = s.selfPerson(ctx, uid, true) // "Me": the person's own voice, heard on the call
+		} else {
+			p, err = s.store.PersonByName(ctx, uid, name)
+			if errors.Is(err, store.ErrNotFound) {
+				p = &store.Person{Name: name}
+				err = s.store.CreatePerson(ctx, uid, p)
+			}
 		}
 		if err != nil {
 			s.fail(w, err, "person")
@@ -831,7 +959,11 @@ func mergeSpeaker(m *store.Memo, from, into string) string {
 
 // saveNamed writes the names into the words and saves the memo.
 func (s *Server) saveNamed(ctx context.Context, w http.ResponseWriter, m *store.Memo, key, oldLabel string) {
-	if nl := speakerLabel(m, key); nl != oldLabel {
+	nl := speakerLabel(m, key)
+	if speakerOf(m, key) == nil {
+		nl = speakerYou // folded into the person's own lines
+	}
+	if nl != oldLabel {
 		m.Tidy = relabel(m.Tidy, oldLabel, nl)
 		m.Summary = relabel(m.Summary, oldLabel, nl)
 	}
@@ -920,11 +1052,12 @@ type personView struct {
 	Meetings int     `json:"meetings"` // meetings they were named or recognised in
 	HeardMS  int64   `json:"heard_ms"`
 	LastAt   string  `json:"last_at"`
-	Learned  float64 `json:"learned"` // 0–1: how well the voice is known
+	Learned  float64 `json:"learned"`        // 0–1: how well the voice is known
+	Self     bool    `json:"self,omitempty"` // the person's own voice as heard on the call
 }
 
 func viewPerson(p *store.Person) personView {
-	v := personView{ID: p.ID, Name: p.Name, Voices: len(p.Voices)}
+	v := personView{ID: p.ID, Name: p.Name, Voices: len(p.Voices), Self: isSelf(p)}
 	memos := map[int64]bool{}
 	for _, x := range p.Voices {
 		memos[x.MemoID] = true
@@ -990,6 +1123,10 @@ func (s *Server) handleUpdatePerson(w http.ResponseWriter, r *http.Request) {
 	name := strings.Join(strings.Fields(in.Name), " ")
 	if name == "" || len([]rune(name)) > 60 {
 		writeErr(w, http.StatusBadRequest, "a name is 1 to 60 characters")
+		return
+	}
+	if isSelf(p) {
+		writeErr(w, http.StatusBadRequest, "this is your own voice as heard on the call; it keeps the name You")
 		return
 	}
 	if selfName(name) {

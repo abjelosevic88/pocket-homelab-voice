@@ -169,12 +169,7 @@ func TestNamingVoices(t *testing.T) {
 		t.Fatalf("another person's memo: %v", m2)
 	}
 
-	// the person is the microphone side: a call voice is never "Me"
-	for _, n := range []string{"Me", " you ", "Myself", "ja"} {
-		if code, body, _ := a.call(a.alice, "PUT", base+"/speakers/S2", map[string]any{"name": n}); code != 400 || !strings.Contains(body["error"].(string), "microphone side") {
-			t.Fatalf("named %q: %d %v", n, code, body)
-		}
-	}
+	// a person is never renamed to "Me": that is said on a meeting's voice
 	if code, _, _ := a.call(a.alice, "PUT", "/api/v1/people/"+id(people[0].(map[string]any)), map[string]any{"name": "me"}); code != 400 {
 		t.Fatalf("person renamed me: %d", code)
 	}
@@ -230,7 +225,6 @@ func TestNamingVoices(t *testing.T) {
 	if sp := speakerIn(out, "S1"); sp["state"] != "unknown" || !strings.Contains(out["transcript"].(string), "Speaker 1: We ship") {
 		t.Fatalf("unnamed: %v", sp)
 	}
-	a.expect(http.StatusBadRequest, a.alice, "PUT", base+"/speakers/S1", map[string]any{"name": "You"})
 	a.expect(http.StatusNotFound, a.alice, "PUT", base+"/speakers/You", map[string]any{"name": "Me"})
 }
 
@@ -335,5 +329,47 @@ func TestOldTidyIsFound(t *testing.T) {
 	list, err := a.st.MeetingsWithOldTidy(c)
 	if err != nil || len(list) != 1 || list[0].ID != old.ID {
 		t.Fatalf("old tidy-ups: %v %v", list, err)
+	}
+}
+
+func TestNamingYourself(t *testing.T) {
+	a := newApp(t, nil)
+	c := context.Background()
+	uid := a.ids["Alice"]
+	// your voice came back through someone's microphone on the call: "Me"
+	m := meeting(t, a, voice(1, 0, 0), voice(2, 0, 0))
+	out := a.ok(a.alice, "PUT", "/api/v1/memos/"+itoa(m.ID)+"/speakers/S2", map[string]any{"name": "Me"})
+	if speakerIn(out, "S2") != nil || speakerIn(out, "You")["ms"].(float64) != 6000 {
+		t.Fatalf("speakers: %v", out["speakers"])
+	}
+	if tr := out["transcript"].(string); tr != "You: Shall we ship?\nSpeaker 1: We ship Friday.\nYou: Agreed. Me too." {
+		t.Fatalf("transcript: %q", tr)
+	}
+	if !strings.Contains(out["tidy"].(string), "You: Agreed.") {
+		t.Fatalf("tidy: %q", out["tidy"])
+	}
+	self, err := a.st.PersonByName(c, uid, "You")
+	if err != nil || len(self.Voices) != 1 {
+		t.Fatalf("own voice: %+v %v", self, err)
+	}
+	if code, _, _ := a.call(a.alice, "PUT", "/api/v1/people/"+itoa(self.ID), map[string]any{"name": "Bob"}); code != 400 {
+		t.Fatalf("own voice renamed: %d", code)
+	}
+
+	// the next meeting: your call voice is folded in by itself, and a line
+	// the microphone has too is not said twice
+	m2 := meeting(t, a, voice(2, 5, 0.2), voice(1, 6, 0.25))
+	got, _ := a.st.GetMemo(c, uid, m2.ID)
+	got.Segments[0].Text = "We ship Friday, I think."
+	a.s.nameVoices(c, uid, got)
+	if speakerOf(got, "S1") != nil || speakerOf(got, "S2") == nil {
+		t.Fatalf("folded: %+v", got.Speakers)
+	}
+	var lines []string
+	for _, sg := range got.Segments {
+		lines = append(lines, sg.Speaker+": "+sg.Text)
+	}
+	if strings.Join(lines, " | ") != "You: We ship Friday, I think. | S2: Agreed. | S2: Me too." {
+		t.Fatalf("lines: %v", lines)
 	}
 }
