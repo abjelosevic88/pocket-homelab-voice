@@ -183,6 +183,8 @@ func TestRecordingIsWrittenOut(t *testing.T) {
 	// search finds it in Latin letters without the accents
 	if l := a.ok(a.alice, "GET", "/api/v1/search?q=hljeb", nil); num(l, "total") != 1 {
 		t.Fatalf("search: %v", l)
+	} else if m := l["items"].([]any)[0].(map[string]any); m["segments"] != nil || m["peaks"] != nil || m["title"] == "" {
+		t.Fatalf("search returns light rows (no waveform or timed lines): %v", m)
 	}
 	// dictation for other apps: words back, nothing kept
 	var body bytes.Buffer

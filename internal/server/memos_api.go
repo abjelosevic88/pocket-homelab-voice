@@ -664,8 +664,34 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "search")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": s.memoList(ctx, ms), "total": total,
+	writeJSON(w, http.StatusOK, map[string]any{"items": searchList(s.memoList(ctx, ms)), "total": total,
 		"dictations": map[string]any{"items": ds, "total": dtotal}})
+}
+
+// searchCut is how much of a found memo's text search returns.
+const searchCut = 400
+
+// searchList keeps found memos light: a list of matches, not the memos. A
+// meeting's waveform, timed lines and voices run to tens of kilobytes, so
+// twenty of them were too big for Pocket AI's "@voice #" picker and nothing
+// was found. The text is cut to its start; the memo itself has the rest.
+func searchList(vs []memoView) []memoView {
+	for i := range vs {
+		vs[i].Peaks, vs[i].Segments, vs[i].Speakers = nil, nil, nil
+		vs[i].Transcript, vs[i].Tidy = cutText(vs[i].Transcript), cutText(vs[i].Tidy)
+	}
+	return vs
+}
+
+func cutText(t string) string {
+	if len(t) <= searchCut {
+		return t
+	}
+	r := []rune(t)
+	if len(r) <= searchCut {
+		return t
+	}
+	return strings.TrimSpace(string(r[:searchCut])) + "…"
 }
 
 func (s *Server) handleTags(w http.ResponseWriter, r *http.Request) {
