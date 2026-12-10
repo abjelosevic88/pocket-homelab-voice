@@ -428,17 +428,33 @@ function TasksOptions({ f, save }: { f: SettingsT; save: (p?: Partial<SettingsT>
   )
 }
 
+type AIStatus = { ready: boolean; provider: string; detail: string; api_key?: boolean; setup_url?: string }
+
+// KeyNote: Pocket AI does the app's own work (tidying every new memo) only on
+// the person's Anthropic API key; their own presses work without one.
+function KeyNote({ url }: { url?: string }) {
+  return (
+    <div className="callout info"><Icon name="info" size={15} /><div>
+      Tidying new memos and meetings happens automatically, so it needs an Anthropic API key in Pocket AI.{' '}
+      {url ? <a href={url} target="_blank" rel="noreferrer">Set it up →</a> : 'Set it up in Pocket AI → Settings → App defaults.'}
+      {' '}Until then, “Tidy up with AI” on a memo still works.
+    </div></div>
+  )
+}
+
 function AITab() {
   const { f, setF, save, busy } = useSettingsForm()
   const { run, status } = useTester()
-  const { data: ai } = useAsync(() => api.get<{ ready: boolean; provider: string; detail: string }>(`${V1}/ai/status`), [])
+  const { data: ai } = useAsync(() => api.get<AIStatus>(`${V1}/ai/status`), [])
   if (!f) return <Loading />
   const coreOn = f.core_configured && f.core_registered !== false
+  const needsKey = !!ai && ai.provider === 'pocket' && ai.api_key === false
   const shown = !coreOn && f.ai_provider === 'pocket' ? 'openai' : (f.ai_provider || 'auto')
   return (
     <div className="stack loose">
       <Section title="What the AI does" icon="sparkles" sub="After a memo is written out, its words (never the recording) go to the AI, which tidies them up, gives a title and a short summary, says what the memo is about, and finds the tasks, appointments, journal lines and money in it. Nothing goes to another app until you press its button. Questions about your memos go to Pocket AI through the Ask button at the top.">
         <SettingRow title="Tidy up every memo" help="Off: only when you press “Tidy up with AI” on a memo."><Switch checked={f.ai_tidy} onChange={v => save({ ai_tidy: v })} label="Tidy up" /></SettingRow>
+        {needsKey && f.ai_tidy && <KeyNote url={ai?.setup_url} />}
         {ai && (ai.ready ? <p className="muted small row" style={{ gap: 6 }}><Icon name="sparkles" size={13} />{ai.provider === 'pocket' ? 'Pocket AI' : 'Your OpenAI key'} is ready.</p>
           : <div className="callout info"><Icon name="info" size={15} /><div>No AI connected{ai.detail ? ` (${ai.detail})` : ''}.{!coreOn && <CoreHint />}</div></div>)}
       </Section>

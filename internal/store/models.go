@@ -149,7 +149,7 @@ type Memo struct {
 	Kind        string    `json:"kind"`
 	KindSet     bool      `json:"kind_set"`
 	Actions     []Action  `json:"actions"`
-	AIStatus    string    `json:"ai_status"` // "" | working | done | failed
+	AIStatus    string    `json:"ai_status"` // "" | working | done | failed | needs_key (automatic tidy refused: no API key in Pocket AI)
 	AIError     string    `json:"ai_error"`
 	AIProvider  string    `json:"ai_provider"`
 	Tags        string    `json:"tags"`

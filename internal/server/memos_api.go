@@ -30,6 +30,8 @@ type memoView struct {
 	AudioURL string    `json:"audio_url"`
 	Progress *progress `json:"progress,omitempty"`
 	Queue    int       `json:"queue,omitempty"`
+	// AISetupURL: with ai_status needs_key, where the person adds the API key.
+	AISetupURL string `json:"ai_setup_url,omitempty"`
 }
 
 func (s *Server) memoURL(id int64) string {
@@ -38,6 +40,11 @@ func (s *Server) memoURL(id int64) string {
 
 func (s *Server) memoOut(ctx context.Context, m *store.Memo) memoView {
 	v := memoView{Memo: *m, URL: s.memoURL(m.ID)}
+	if m.AIStatus == "needs_key" {
+		if n, ok := s.store.GetAIKeyNotice(ctx, m.UserID); ok {
+			v.AISetupURL = n.SetupURL
+		}
+	}
 	if m.HasAudio {
 		v.AudioURL = fmt.Sprintf("/api/v1/memos/%d/audio", m.ID)
 	}

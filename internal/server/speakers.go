@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 	"github.com/abjelosevic88/pocket-homelab-voice/internal/speakers"
 	"github.com/abjelosevic88/pocket-homelab-voice/internal/speech"
 	"github.com/abjelosevic88/pocket-homelab-voice/internal/store"
@@ -677,15 +678,32 @@ func (s *Server) retidyIfOld(ctx context.Context, m *store.Memo) {
 	}
 }
 
-// retidyOld does that for every meeting whose tidy-up is from before.
+// retidyOld does that for every meeting whose tidy-up is from before, one at
+// a time. Once Pocket AI says a person needs an API key for this, the rest of
+// their meetings wait for the next start (no asking again for each one).
 func (s *Server) retidyOld(ctx context.Context) {
 	list, err := s.store.MeetingsWithOldTidy(ctx)
 	if err != nil {
 		return
 	}
+	stopped := map[int64]bool{}
 	for _, x := range list {
-		if m, err := s.store.GetMemo(ctx, x.UserID, x.ID); err == nil {
-			s.retidyIfOld(ctx, m)
+		if stopped[x.UserID] || ctx.Err() != nil {
+			continue
+		}
+		m, err := s.store.GetMemo(ctx, x.UserID, x.ID)
+		if err != nil || !oldTidy(m) {
+			continue
+		}
+		if st, err := s.store.GetSettings(ctx, m.UserID); err != nil || !st.AITidy {
+			continue
+		}
+		s.log.Info("meeting: tidying up again with its voices", "memo", m.ID)
+		tctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		err = s.tidy(tctx, m.UserID, m.ID, true)
+		cancel()
+		if _, ok := core.IsAPIKeyRequired(err); ok {
+			stopped[x.UserID] = true
 		}
 	}
 }

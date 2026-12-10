@@ -51,12 +51,14 @@ type tidyOut struct {
 	Actions   []store.Action `json:"actions"`
 }
 
-// tidySoon tidies a memo in the background (two at a time for the box).
+// tidySoon tidies a memo in the background (two at a time for the box). It is
+// the app's own work (a new memo, a meeting's voices found), so Pocket AI runs
+// it only on the person's API key; without one the memo stays untidied.
 func (s *Server) tidySoon(uid, id int64) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		if err := s.tidy(ctx, uid, id); err != nil {
+		if err := s.tidy(ctx, uid, id, true); err != nil {
 			s.log.Debug("tidy", "memo", id, "err", err)
 		}
 	}()
@@ -68,8 +70,9 @@ func (s *Server) aiReady(ctx context.Context, uid int64, st store.Settings) bool
 	return cl != nil
 }
 
-// tidy runs the AI on one memo and saves what it found.
-func (s *Server) tidy(ctx context.Context, uid, id int64) error {
+// tidy runs the AI on one memo and saves what it found. background: the app
+// does it by itself (not the person's Tidy button), see tidySoon.
+func (s *Server) tidy(ctx context.Context, uid, id int64, background bool) error {
 	select {
 	case s.aiSem <- struct{}{}:
 		defer func() { <-s.aiSem }()
@@ -91,6 +94,10 @@ func (s *Server) tidy(ctx context.Context, uid, id int64) error {
 		}
 		return fmt.Errorf("%s", why)
 	}
+	if background {
+		cl = cl.Background()
+	}
+	before := m.AIStatus
 	m.AIStatus, m.AIError = "working", ""
 	_ = s.store.SaveMemo(ctx, uid, m)
 
@@ -133,10 +140,23 @@ func (s *Server) tidy(ctx context.Context, uid, id int64) error {
 	if gerr != nil {
 		return gerr
 	}
+	if e, ok := s.keyNeeded(ctx, uid, err); ok {
+		// not a failure: the memo waits for the person (Tidy up with AI) or a key;
+		// a meeting tidied before keeps its old tidy-up
+		cur.AIStatus, cur.AIError = "needs_key", e.Message
+		if cur.Tidy != "" {
+			cur.AIStatus, cur.AIError = before, ""
+		}
+		_ = s.store.SaveMemo(ctx, uid, cur)
+		return err
+	}
 	if err != nil {
 		cur.AIStatus, cur.AIError = "failed", err.Error()
 		_ = s.store.SaveMemo(ctx, uid, cur)
 		return err
+	}
+	if background {
+		s.keyWorked(ctx, uid, used)
 	}
 	applyTidy(cur, out, rec)
 	cur.AIStatus, cur.AIError, cur.AIProvider = "done", "", used
@@ -287,7 +307,7 @@ func (s *Server) handleTidy(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "memo")
 		return
 	}
-	if err := s.tidy(ctx, uid, id); err != nil {
+	if err := s.tidy(ctx, uid, id, false); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

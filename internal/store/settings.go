@@ -142,3 +142,39 @@ func (s *Store) SettingsUsers(ctx context.Context) ([]int64, error) {
 	}
 	return out, rows.Err()
 }
+
+// AIKeyNotice: Pocket AI refused the automatic work (tidying new memos,
+// speaker hints) because the person has no Anthropic API key there. Kept per
+// person under user_settings key "ai_key_notice" (not a Settings field, so a
+// settings save can neither write nor drop it).
+type AIKeyNotice struct {
+	Message  string `json:"message"`
+	SetupURL string `json:"setup_url"`
+	At       string `json:"at"`
+}
+
+const aiKeyNoticeKey = "ai_key_notice"
+
+// GetAIKeyNotice returns the person's notice, if there is one.
+func (s *Store) GetAIKeyNotice(ctx context.Context, uid int64) (AIKeyNotice, bool) {
+	var raw string
+	var n AIKeyNotice
+	if err := s.DB.QueryRowContext(ctx, `SELECT value FROM user_settings WHERE user_id = ? AND key = ?`, uid, aiKeyNoticeKey).Scan(&raw); err != nil {
+		return n, false
+	}
+	if json.Unmarshal([]byte(raw), &n) != nil {
+		return n, false
+	}
+	return n, true
+}
+
+// SetAIKeyNotice records the notice; nil clears it.
+func (s *Store) SetAIKeyNotice(ctx context.Context, uid int64, n *AIKeyNotice) error {
+	if n == nil {
+		_, err := s.DB.ExecContext(ctx, `DELETE FROM user_settings WHERE user_id = ? AND key = ?`, uid, aiKeyNoticeKey)
+		return err
+	}
+	b, _ := json.Marshal(n)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value`, uid, aiKeyNoticeKey, string(b))
+	return err
+}

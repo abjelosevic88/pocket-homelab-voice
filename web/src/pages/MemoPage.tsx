@@ -402,6 +402,7 @@ function TidyEmpty({ memo: m, onTidy }: { memo: Memo; onTidy: () => void }) {
   return (
     <div className="stack">
       {m.ai_status === 'failed' && <p className="bad small">{m.ai_error}</p>}
+      {m.ai_status === 'needs_key' && <p className="muted small">Not tidied by itself: that needs an Anthropic API key in Pocket AI.{m.ai_setup_url && <> <a href={m.ai_setup_url} target="_blank" rel="noreferrer">Set it up →</a></>} Press “Tidy up with AI” to tidy it now.</p>}
       <p className="muted">The AI can tidy the words up, give the memo a title and a summary, and find the tasks, dates and money in it. Only the words go to the AI, never the recording.</p>
       <div className="row wrap"><button type="button" className="btn" onClick={onTidy}><Icon name="sparkles" size={15} />Tidy up with AI</button>{!coreOn && <CoreHint />}</div>
     </div>

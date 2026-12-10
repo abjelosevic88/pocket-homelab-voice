@@ -49,7 +49,9 @@ export interface Progress { stage: 'preparing' | 'model' | 'writing' | 'speakers
 export interface Memo {
   id: number; title: string; title_set: boolean; recorded_at: string; duration_ms: number; audio_type: string; audio_bytes: number; has_audio: boolean
   peaks: number[]; language: string; status: MemoStatus; error: string; transcript: string; segments: Segment[]; edited: boolean; engine: string
-  summary: string; tidy: string; kind: Kind | ''; kind_set: boolean; actions: Action[]; ai_status: '' | 'working' | 'done' | 'failed'; ai_error: string; ai_provider: string
+  summary: string; tidy: string; kind: Kind | ''; kind_set: boolean; actions: Action[]; ai_status: '' | 'working' | 'done' | 'failed' | 'needs_key'; ai_error: string; ai_provider: string
+  /** with ai_status needs_key: where to add the API key in Pocket AI */
+  ai_setup_url?: string
   tags: string; starred: boolean; filed: boolean; folder_id: number; meeting: boolean; source: string; source_ref: string; audio_gone_at: string; created_at: string; updated_at: string
   speakers: Speaker[]; speakers_status: '' | 'working' | 'done' | 'failed'; speakers_error: string
   sent: Sent[]; url: string; audio_url: string; progress?: Progress; queue?: number

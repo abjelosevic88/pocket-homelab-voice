@@ -68,10 +68,11 @@ func (s *Server) hints(ctx context.Context, uid, id int64) error {
 		return nil
 	}
 	st, _ := s.store.GetSettings(ctx, uid)
-	cl, _, why := s.aiFor(ctx, uid, st)
+	cl, provider, why := s.aiFor(ctx, uid, st)
 	if cl == nil {
 		return fmt.Errorf("no AI: %s", why)
 	}
+	cl = cl.Background() // only ever asked for by the app itself (hintsSoon)
 	text := timedConversation(m)
 	if utf8.RuneCountInString(text) > 60000 {
 		text = string([]rune(text)[:60000])
@@ -88,8 +89,10 @@ func (s *Server) hints(ctx context.Context, uid, id int64) error {
 	}
 	var out hintsOut
 	if err := cl.JSON(ctx, aiHints, user, &out); err != nil {
+		s.keyNeeded(ctx, uid, err)
 		return err
 	}
+	s.keyWorked(ctx, uid, provider)
 	cur, err := s.store.GetMemo(ctx, uid, id)
 	if err != nil {
 		return err
