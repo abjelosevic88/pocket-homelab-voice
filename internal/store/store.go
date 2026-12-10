@@ -218,6 +218,12 @@ func (s *Store) CachePut(ctx context.Context, key, value string) error {
 	return err
 }
 
+// CacheDrop removes one key.
+func (s *Store) CacheDrop(ctx context.Context, key string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM cache WHERE key = ?`, key)
+	return err
+}
+
 // CacheDelete removes every key with the prefix.
 func (s *Store) CacheDelete(ctx context.Context, prefix string) error {
 	_, err := s.DB.ExecContext(ctx, `DELETE FROM cache WHERE key LIKE ? || '%'`, prefix)

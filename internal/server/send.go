@@ -76,18 +76,44 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	sent, m, f := s.sendMemo(ctx, uid, m, in)
+	if f != nil {
+		if f.status == 0 {
+			s.fail(w, f.err, f.msg)
+		} else {
+			writeErr(w, f.status, f.msg)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sent": sent, "memo": s.memoOut(ctx, m)})
+}
+
+// sendFail is a send that did not go through, with the answer for whoever asked.
+type sendFail struct {
+	status int    // the HTTP status; 0 = this app failed (msg says at what)
+	msg    string // the sentence for the person
+	err    error
+	// unsure: the other app may hold the item all the same (it was sent and
+	// no clear answer came back, or it was added there and could not be
+	// remembered here), so sending again could add it twice.
+	unsure bool
+}
+
+// sendMemo sends one of the person's memos, or one suggestion from it, to
+// another app, remembers what went where, takes the memo out of the inbox
+// when they chose that (Settings → After sending) and tells the bus. It is
+// the Send button of the memo's page and of the list across the apps
+// (pocketDecide). The memo comes back as it is afterwards.
+func (s *Server) sendMemo(ctx context.Context, uid int64, m *store.Memo, in sendInput) (*store.Sent, *store.Memo, *sendFail) {
 	target, ok := sendTargets[in.To]
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "send to note, daily, task, event or expense")
-		return
+		return nil, nil, &sendFail{status: http.StatusBadRequest, msg: "send to note, daily, task, event or expense"}
 	}
 	if in.Action != nil && (*in.Action < 0 || *in.Action >= len(m.Actions)) {
-		writeErr(w, http.StatusBadRequest, "no such suggestion")
-		return
+		return nil, nil, &sendFail{status: http.StatusBadRequest, msg: "no such suggestion"}
 	}
 	if in.Action != nil && m.Actions[*in.Action].SentTo != "" {
-		writeErr(w, http.StatusConflict, "this suggestion was sent already")
-		return
+		return nil, nil, &sendFail{status: http.StatusConflict, msg: "this suggestion was sent already"}
 	}
 	if in.Action != nil {
 		fromAction(&in, m.Actions[*in.Action])
@@ -95,25 +121,21 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	cl := s.clients(ctx, uid)
 	conn, err := cl.conn(ctx, target.app, target.scope)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, nil, &sendFail{status: http.StatusBadRequest, msg: err.Error(), err: err}
 	}
 	s.sendMu.Lock()
 	sent, err := s.sendOne(ctx, cl, conn, m, in)
 	s.sendMu.Unlock()
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, target.app.name+": "+err.Error())
-		return
+		return nil, nil, &sendFail{status: http.StatusBadGateway, msg: target.app.name + ": " + err.Error(), err: err, unsure: pocket.Unconfirmed(err)}
 	}
 	sent.MemoID = m.ID
 	if err := s.store.AddSent(ctx, uid, sent); err != nil {
-		s.fail(w, err, "remember what was sent")
-		return
+		return nil, nil, &sendFail{msg: "remember what was sent", err: err, unsure: true}
 	}
 	m, err = s.store.GetMemo(ctx, uid, m.ID)
 	if err != nil {
-		s.fail(w, err, "memo")
-		return
+		return nil, nil, &sendFail{msg: "memo", err: err, unsure: true}
 	}
 	if in.Action != nil {
 		a := &m.Actions[*in.Action]
@@ -123,12 +145,11 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		m.Filed = true
 	}
 	if err := s.store.SaveMemo(ctx, uid, m); err != nil {
-		s.fail(w, err, "memo")
-		return
+		return nil, nil, &sendFail{msg: "memo", err: err, unsure: true}
 	}
 	s.publish(ctx, uid, "voice.memo_filed", fmt.Sprintf("memo:%d:sent:%d", m.ID, sent.ID), map[string]any{
 		"memo_id": m.ID, "title": m.Title, "app": sent.App, "kind": sent.Kind, "ref": sent.Ref, "item_title": sent.Title, "item_url": sent.URL, "url": s.memoURL(m.ID)})
-	writeJSON(w, http.StatusOK, map[string]any{"sent": sent, "memo": s.memoOut(ctx, m)})
+	return sent, m, nil
 }
 
 // fromAction fills what the caller left out from the suggestion it sends

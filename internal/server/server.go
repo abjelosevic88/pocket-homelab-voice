@@ -42,6 +42,8 @@ type Server struct {
 	aiSem  chan struct{} // AI tidy-ups running at once
 	sendMu sync.Mutex    // one send to another app at a time per box
 
+	decideMus sync.Map // per person: one decision from the list across the apps at a time (waiting.go)
+
 	oidcMu sync.Mutex
 	oidc   *oidcProvider // for the issuer in use; rebuilt when it changes
 

@@ -36,14 +36,20 @@ var portable = &core.Portable{
 
 // capabilities are what Pocket Search, Pocket Day and Pocket Hub may ask
 // every app (docs/capabilities.md in pocket-homelab-core); Register adds the
-// pocket:search, pocket:day and pocket:widget offers. They only read what is
-// stored: nothing is written out, tidied, sent on or removed. No quick
+// pocket:search, pocket:day, pocket:widget, pocket:waiting and pocket:decide
+// offers. Search, day, widget and the waiting list only read what is stored:
+// nothing is written out, tidied, sent on or removed. A decision does one of
+// waitingActions to one memo in the person's inbox (waiting.go). No quick
 // capture: a memo is a recording.
 var capabilities = core.Capabilities{
 	Search: &core.Searchable{What: "Your memos and meetings by title, summary and words, and what you dictated",
 		Kinds: []string{"memo", "meeting", "dictation"}, Bangs: []string{"voice", "memo", "memos"}},
 	Day:    &core.DayFeed{Label: "Voice", One: "memo", Many: "memos", What: "The memos and meetings you recorded that day, and how much you dictated"},
 	Widget: &core.Widget{Title: "Voice memos", What: "Your newest memos and meetings, the ones still being written out first"},
+	Waiting: &core.WaitingList{What: "The memos and meetings in your inbox: the ones you have not dealt with yet", Kinds: []core.WaitingKind{
+		{Kind: "memo", One: "voice memo", Many: "voice memos", Actions: waitingActions},
+		{Kind: "meeting", One: "meeting", Many: "meetings", Actions: waitingActions},
+	}},
 }
 
 type linkRoute struct {

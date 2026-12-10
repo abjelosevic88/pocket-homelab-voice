@@ -35,6 +35,21 @@ func (c *Client) Configured() bool { return c != nil && c.BaseURL != "" && c.Tok
 // ErrNotFound is a 404 from the sibling app.
 var ErrNotFound = errors.New("not found")
 
+// unconfirmed marks a call whose outcome is not known: it was sent and no
+// clear answer came back (no connection, a timeout, a 5xx, an answer that
+// cannot be read), so the app may have done it all the same.
+type unconfirmed struct{ error }
+
+func (u unconfirmed) Unwrap() error { return u.error }
+
+// Unconfirmed reports whether a call failed without a clear answer, so what
+// it asked for may have happened. Every other error is the app saying no, or
+// a call that was never made.
+func Unconfirmed(err error) bool {
+	var u unconfirmed
+	return errors.As(err, &u)
+}
+
 func (c *Client) do(ctx context.Context, method, path string, q url.Values, body any, v any) error {
 	if !c.Configured() {
 		return errors.New("not configured")
@@ -62,7 +77,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return unconfirmed{err}
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusUnauthorized {
@@ -77,15 +92,22 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		}
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 2000))
 		_ = json.Unmarshal(b, &e)
+		err := fmt.Errorf("HTTP %d", res.StatusCode)
 		if e.Error != "" {
-			return fmt.Errorf("HTTP %d: %s", res.StatusCode, e.Error)
+			err = fmt.Errorf("HTTP %d: %s", res.StatusCode, e.Error)
 		}
-		return fmt.Errorf("HTTP %d", res.StatusCode)
+		if res.StatusCode >= 500 {
+			return unconfirmed{err}
+		}
+		return err
 	}
 	if v == nil || res.StatusCode == http.StatusNoContent {
 		return nil
 	}
-	return json.NewDecoder(res.Body).Decode(v)
+	if err := json.NewDecoder(res.Body).Decode(v); err != nil {
+		return unconfirmed{err}
+	}
+	return nil
 }
 
 // Health is the connection test for any Pocket app: /healthz plus a token check.

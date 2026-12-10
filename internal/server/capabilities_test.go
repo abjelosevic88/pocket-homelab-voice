@@ -22,6 +22,7 @@ import (
 // Pocket Hub.
 var capScopes = map[string]string{
 	"search": core.ScopeSearch, "day": core.ScopeDay, "widget": core.ScopeWidget, "capture": core.ScopeCapture,
+	"waiting": core.ScopeWaiting, "decide": core.ScopeDecide,
 	"read": "voice:read", "write": "voice:write", "transcribe": "voice:transcribe",
 }
 
@@ -307,7 +308,7 @@ func TestPocketLinkScopes(t *testing.T) {
 		{"day", "/api/v1/pocket/day/" + time.Now().Format("2006-01-02")},
 		{"widget", "/api/v1/pocket/widget"},
 	}
-	for _, tok := range []string{"search", "day", "widget", "capture", "read", "write", "transcribe"} {
+	for _, tok := range []string{"search", "day", "widget", "capture", "waiting", "decide", "read", "write", "transcribe"} {
 		for _, rt := range routes {
 			want := http.StatusForbidden
 			if tok == rt.scope {
@@ -350,8 +351,9 @@ func TestPocketLinkScopes(t *testing.T) {
 	}
 }
 
-// What Core is told: search, day and widget (no capture), their offers next
-// to the app's own, and the shelf the app sits on.
+// What Core is told: search, day, widget and what waits with its decisions
+// (no capture), their offers next to the app's own, and the shelf the app
+// sits on.
 func TestManifestCapabilities(t *testing.T) {
 	c := newCapCore(t)
 	a := newApp(t, func(cfg *config.Config) {
@@ -382,6 +384,18 @@ func TestManifestCapabilities(t *testing.T) {
 	if m.Capture != nil {
 		t.Errorf("capture declared: %+v", m.Capture)
 	}
+	if m.Waiting == nil || m.Waiting.What == "" || len(m.Waiting.Kinds) != 2 || m.Waiting.Kinds[0].Kind != "memo" || m.Waiting.Kinds[1].Kind != "meeting" {
+		t.Fatalf("waiting: %+v", m.Waiting)
+	}
+	for _, k := range m.Waiting.Kinds {
+		var words []string
+		for _, act := range k.Actions {
+			words = append(words, act.Action)
+		}
+		if strings.Join(words, ",") != "done,note,task,star" {
+			t.Errorf("what can be done about a %s: %v", k.Kind, words)
+		}
+	}
 	offers := map[string]bool{}
 	for _, o := range m.Offers {
 		if o.Name == "" || o.Description == "" {
@@ -389,7 +403,7 @@ func TestManifestCapabilities(t *testing.T) {
 		}
 		offers[o.Scope] = true
 	}
-	for _, scope := range []string{core.ScopeSearch, core.ScopeDay, core.ScopeWidget, "voice:read", "voice:write", "voice:transcribe", core.ScopeMoveExport, core.ScopeMoveImport} {
+	for _, scope := range []string{core.ScopeSearch, core.ScopeDay, core.ScopeWidget, core.ScopeWaiting, core.ScopeDecide, "voice:read", "voice:write", "voice:transcribe", core.ScopeMoveExport, core.ScopeMoveImport} {
 		if !offers[scope] {
 			t.Errorf("offer %s is missing", scope)
 		}
