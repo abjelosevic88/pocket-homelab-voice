@@ -435,7 +435,7 @@ type AIStatus = { ready: boolean; provider: string; detail: string; api_key?: bo
 function KeyNote({ url }: { url?: string }) {
   return (
     <div className="callout info"><Icon name="info" size={15} /><div>
-      Tidying new memos and meetings happens automatically, so it needs an Anthropic API key in Pocket AI.{' '}
+      Tidying new memos and meetings happens automatically, so it needs an API key (Anthropic, OpenAI or Google) in Pocket AI.{' '}
       {url ? <a href={url} target="_blank" rel="noreferrer">Set it up →</a> : 'Set it up in Pocket AI → Settings → App defaults.'}
       {' '}Until then, “Tidy up with AI” on a memo still works.
     </div></div>
